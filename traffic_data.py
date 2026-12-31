@@ -382,6 +382,9 @@ def compare_trains(trains, official, overrides):
             place = (float(stop["stop_lat"]), float(stop["stop_lon"]))
         except (KeyError, TypeError, ValueError):
             continue
+        # Gói của LTA kê cả cửa ra vào, tên là "1" hay "A". Chỉ lấy ga và sân ga.
+        if stop.get("location_type") in ("2", "3", "4") or len(simple(stop.get("stop_name") or "")) < 3:
+            continue
         for code in re.findall(r"\b[A-Z]{2,3}\d{0,2}\b", " ".join(stop.get(f) or "" for f in ("stop_code", "stop_id"))):
             by_code.setdefault(code, place)
         by_name[simple(stop.get("stop_name") or "")].append((stop.get("stop_name"), place))

@@ -16,8 +16,9 @@ import mock_server
 import traffic_data as td
 
 KEY = "not-a-real-key-123"
-# Workflow chạy test trước khi gom. Không bỏ biến này thì báo cáo giả lẫn vào trang Summary thật.
+# Workflow chạy test trước khi gom. Không bỏ hai biến này thì báo cáo và lỗi giả lẫn vào trang kết quả thật.
 os.environ.pop("GITHUB_STEP_SUMMARY", None)
+os.environ.pop("GITHUB_ACTIONS", None)
 
 MONDAY = datetime(2027, 1, 4, tzinfo=timezone.utc)
 
@@ -185,6 +186,13 @@ class PipelineTests(unittest.TestCase):
         # Từ lần sau, mất thêm nhiều trong số 280 bãi đang được báo thì vẫn phải giữ lại.
         self.tables["CarParkAvailabilityv2"][:] = everything[:140]
         self.assertIn("LTA không trả về 50%", self.held())
+
+    def test_station_entrances_are_not_reported_as_stations(self):
+        place = {"stop_lat": "1.3", "stop_lon": "103.8"}
+        notes = td.compare_trains([], [
+            {"stop_name": "1", **place}, {"stop_name": "Exit A", "location_type": "2", **place},
+            {"stop_name": "Hume", "location_type": "1", **place}], [])
+        self.assertEqual(notes, ["LTA có ga `Hume`, app chưa có."])
 
     def test_download_link_is_found_at_any_level_and_never_shown(self):
         for answer in ({"value": [{"Link": "https://x"}]}, {"value": {"link": "https://x"}}, {"Link": "https://x"}):
