@@ -1,0 +1,62 @@
+name: Update traffic data
+
+on:
+  schedule:
+    # Thứ Hai 03:23 giờ Singapore. Tránh đầu giờ vì GitHub hay chạy trễ lúc đó.
+    - cron: "23 19 * * 0"
+  workflow_dispatch:
+    inputs:
+      accept_large_change:
+        description: "Đã xem báo cáo và chấp nhận mức giảm lớn"
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: traffic-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test the tool
+        run: python3 -m unittest discover -s tests
+      - name: Collect, check and publish
+        env:
+          LTA_ACCOUNT_KEY: ${{ secrets.LTA_ACCOUNT_KEY }}
+          ACCEPT: ${{ inputs.accept_large_change }}
+        run: |
+          if [ "$ACCEPT" = "true" ]; then
+            python3 traffic_data.py update --accept-large-change
+          else
+            python3 traffic_data.py update
+          fi
+      - name: Commit
+        run: |
+          git config user.name "traffic-data-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A data curated site reports
+          git commit -m "data: $(python3 -c 'import json; print(json.load(open("data/status.json"))["version"])')"
+          git push
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: update
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

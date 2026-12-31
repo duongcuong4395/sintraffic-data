@@ -1,0 +1,20 @@
+[
+  {
+    "station": "CG",
+    "field": "station_Name",
+    "value": "Tanah Merah",
+    "reason": "CG là đầu nhánh sân bay, cùng ga với EW4. Đã sửa tay trong app."
+  },
+  {
+    "station": "CG",
+    "field": "station_Coordinate",
+    "value": "1.327371565937346, 103.94637388681498",
+    "reason": "Lấy cùng vị trí với EW4 Tanah Merah."
+  },
+  {
+    "station": "CG",
+    "field": "station_Interchange_Code",
+    "value": "EW4-CG1",
+    "reason": "Nối nhánh sân bay với East West Line để tìm đường qua được."
+  }
+]
