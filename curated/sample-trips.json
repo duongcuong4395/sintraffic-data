@@ -1,0 +1,14 @@
+[
+  {"from": "Jurong East", "to": "City Hall", "day": "WD", "depart": "1000", "minutes": [24, 42], "boardings": 1, "why": "Một tuyến tàu, không đổi."},
+  {"from": "Tuas Link", "to": "Pasir Ris", "day": "WD", "depart": "1000", "minutes": [70, 115], "boardings": 2, "why": "Đi hết tuyến East West."},
+  {"from": "Jurong East", "to": "Bayfront", "day": "WD", "depart": "1000", "minutes": [30, 60], "boardings": 3, "why": "Từng cho đường đổi tàu ba lần."},
+  {"from": "Marine Parade", "to": "Tampines", "day": "WD", "depart": "1000", "minutes": [24, 50], "boardings": 2, "why": "Qua các ga mới mở năm 2026."},
+  {"from": "Punggol Coast", "to": "Orchard", "day": "SAT", "depart": "1200", "minutes": [28, 60], "boardings": 3, "why": "Ngày thứ Bảy."},
+  {"from": "Ang Mo Kio", "to": "Raffles Place", "day": "SUN", "depart": "0800", "minutes": [15, 50], "boardings": 2, "why": "Sáng Chủ nhật."},
+  {"from": "Choa Chu Kang", "to": "Botanic Gardens", "day": "WD", "depart": "1000", "minutes": [20, 55], "boardings": 3, "why": "LRT rồi tàu."},
+  {"from": "SE3", "to": "PW2", "day": "WD", "depart": "1000", "minutes": [12, 50], "boardings": 3, "why": "Hai nhánh LRT khác nhau."},
+  {"from": "Woodlands", "to": "Changi Airport", "day": "WD", "depart": "0830", "minutes": [45, 95], "boardings": 3, "why": "Giờ cao điểm, đi ngang đảo."},
+  {"from": "75009", "to": "01012", "day": "WD", "depart": "1000", "minutes": [26, 60], "boardings": 2, "why": "Trạm buýt tới trạm buýt, đi tàu nhanh hơn. Cách cũ không tìm ra đường."},
+  {"from": "01012", "to": "28009", "day": "WD", "depart": "1000", "minutes": [30, 70], "boardings": 2, "why": "Trạm buýt tới trạm buýt, có buýt đi thẳng nhưng chậm."},
+  {"from": "84009", "to": "Bugis", "day": "SUN", "depart": "2230", "minutes": [14, 50], "boardings": 2, "why": "Buổi tối."}
+]

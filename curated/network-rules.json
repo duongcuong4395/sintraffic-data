@@ -1,0 +1,11 @@
+{
+  "walkMetresPerMinute": 75,
+  "detour": 1.3,
+  "maxWalkMetres": 400,
+  "stationAccessMinutes": 2,
+  "transferMinutes": 4,
+  "transfers": {},
+  "blockedWalks": [],
+  "defaultHeadwayMinutes": 20,
+  "speedKmh": {"TRUNK": 18, "FEEDER": 14, "EXPRESS": 18, "CITY_LINK": 19, "INDUSTRIAL": 18}
+}

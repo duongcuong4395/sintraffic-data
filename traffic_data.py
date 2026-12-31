@@ -29,8 +29,10 @@ import urllib.request
 import zipfile
 import zlib
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import network as net
 
 SCHEMA = 1
 DATAMALL = "https://datamall2.mytransport.sg/ltaodataservice"
@@ -38,10 +40,15 @@ LICENCE = "https://data.gov.sg/open-data-licence"
 MANIFEST_NAME = "TrafficDataManifest.json"
 # Khoảng hai tháng nếu tuần nào cũng có bản mới, đủ để kịp phát hiện lỗi và quay lại.
 KEPT_VERSIONS = 8
+SINGAPORE = timezone(timedelta(hours=8))
 
 STOPS, ROUTES, SERVICES, CARPARKS, TRAINS = (
     "BusStops.json", "BusRoutes.json", "BusServices.json", "CarPark.json", "TrainStation.json")
 FILES = (STOPS, ROUTES, SERVICES, CARPARKS, TRAINS)
+# Dựng từ các file trên và lịch tàu. Không bắt buộc: dựng không được thì năm file kia vẫn phát hành.
+NETWORK = "Network.json"
+TIMETABLE = "TrainTimetable.json"
+GTFS_FILES = ("stops.txt", "routes.txt", "trips.txt", "stop_times.txt", "calendar.txt", "calendar_dates.txt")
 
 TEXT, NUMBER, INTEGER = (str,), (int, float), (int,)
 FIELDS = {
@@ -198,8 +205,8 @@ class LTA:
             if len(rows) > 200_000:
                 raise FetchError(f"{path}: quá nhiều dòng, có thể `$skip` không còn tác dụng.")
 
-    def train_stops(self):
-        """`stops.txt` trong gói GTFS Schedule (Train). Link tải có chữ ký tạm nên không được in ra."""
+    def train_package(self):
+        """Các bảng trong gói GTFS Schedule (Train). Link tải có chữ ký tạm nên không được in ra."""
         answer = self.get("GTFSScheduleTrain")
         link = _find_link(answer)
         if not link:
@@ -207,14 +214,20 @@ class LTA:
         try:
             with urllib.request.urlopen(_checked_url(link), timeout=60) as response:
                 data = response.read(50_000_001)
+            tables = {}
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
-                name = next(n for n in archive.namelist() if n.split("/")[-1] == "stops.txt")
-                if archive.getinfo(name).file_size > 20_000_000:
-                    raise ValueError
-                text = archive.read(name).decode("utf-8-sig")
-        except (OSError, ValueError, StopIteration, zipfile.BadZipFile) as error:
+                for path in archive.namelist():
+                    name = path.split("/")[-1]
+                    if name in GTFS_FILES:
+                        if archive.getinfo(path).file_size > 200_000_000:
+                            raise ValueError
+                        with archive.open(path) as file:
+                            tables[name] = list(csv.DictReader(io.TextIOWrapper(file, "utf-8-sig", newline="")))
+            if "stops.txt" not in tables:
+                raise ValueError
+        except (OSError, ValueError, zipfile.BadZipFile) as error:
             raise FetchError(f"GTFSScheduleTrain: không đọc được gói tải về ({type(error).__name__}).") from None
-        return list(csv.DictReader(io.StringIO(text)))
+        return tables
 
 
 # --------------------------------------------------------------------------- chuẩn hóa
@@ -435,7 +448,7 @@ def has_changes(diff):
     return any(d[kind] for d in diff.values() for kind in ("added", "removed", "changed"))
 
 
-def report(diff, old, new, errors, warnings, notes, title):
+def report(diff, old, new, errors, warnings, notes, title, network_notes=()):
     lines = [f"# {title}", ""]
     if errors:
         lines += ["## Bị giữ lại, chưa phát hành", ""] + [f"- {e}" for e in errors] + [""]
@@ -445,7 +458,7 @@ def report(diff, old, new, errors, warnings, notes, title):
         lines.append(f"| {name} | {len(old.get(name, []))} | {len(new[name])} | "
                      f"{len(d['added'])}{unit} | {len(d['removed'])}{unit} | {len(d['changed'])}{unit} |")
     lines.append("")
-    for heading, items in (("Cảnh báo", warnings), ("Ga tàu so với LTA", notes)):
+    for heading, items in (("Cảnh báo", warnings), ("Mạng lưới đi lại", network_notes), ("Ga tàu so với LTA", notes)):
         if items:
             lines += [f"## {heading}", ""] + [f"- {i}" for i in items] + [""]
 
@@ -504,8 +517,13 @@ def make_manifest(version, fetched_at, blobs):
     return {
         "schema": SCHEMA, "version": version, "fetchedAt": fetched_at,
         "source": "LTA DataMall", "licence": LICENCE,
-        "files": [{"name": name, "rows": len(json.loads(blobs[name])), "bytes": len(blobs[name]), "sha256": sha256(blobs[name])}
-                  for name in FILES]}
+        "files": [{"name": name, "rows": _rows(blobs[name]), "bytes": len(blobs[name]), "sha256": sha256(blobs[name])}
+                  for name in FILES + (NETWORK,) if name in blobs]}
+
+
+def _rows(blob):
+    value = json.loads(blob)
+    return len(value["patterns"] if isinstance(value, dict) else value)
 
 
 def write_atomic(path, data):
@@ -531,8 +549,8 @@ def next_version(current, now):
 def publish(repo, blobs, version, fetched_at):
     """Ghi các file của phiên bản trước, manifest sau cùng: manifest không bao giờ trỏ tới file chưa có."""
     site = repo / "site"
-    for name in FILES:
-        write_atomic(site / "v" / str(version) / (name + ".deflate"), packed(blobs[name]))
+    for name, blob in blobs.items():
+        write_atomic(site / "v" / str(version) / (name + ".deflate"), packed(blob))
     manifest = make_manifest(version, fetched_at, blobs)
     write_json(site / "v" / str(version) / "manifest.json", manifest)
     write_json(site / "manifest.json", manifest)
@@ -548,7 +566,7 @@ def read_published(site, version=None):
     if not manifest:
         kept = sorted(p.name for p in (site / "v").glob("[0-9]*"))
         raise FetchError("Không có bản phát hành này trên site. Còn giữ: " + (", ".join(kept) or "không có bản nào") + ".")
-    if sorted(item["name"] for item in manifest["files"]) != sorted(FILES):
+    if sorted(item["name"] for item in manifest["files"] if item["name"] != NETWORK) != sorted(FILES):
         raise FetchError("Bản phát hành thiếu file hoặc có file lạ.")
     blobs = {}
     for item in manifest["files"]:
@@ -561,6 +579,49 @@ def read_published(site, version=None):
             raise FetchError(f"{item['name']}: sai mã băm.")
         blobs[item["name"]] = data
     return manifest, blobs
+
+
+def dumps_network(network):
+    """Mỗi kiểu chuyến một dòng, các phần còn lại mỗi phần một dòng."""
+    def text(value):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    parts = [f'"{key}":' + ("[\n" + ",\n".join(map(text, value)) + "\n]" if key == "patterns" else text(value))
+             for key, value in network.items()]
+    return ("{\n" + ",\n".join(parts) + "\n}\n").encode()
+
+
+def make_network(repo, data, package, previous, now):
+    """Trả về (mạng lưới, lịch tàu, ghi chú). Dựng không đạt thì giữ mạng lưới trước nếu nó vẫn khớp trạm và ga."""
+    curated = repo / "curated"
+    rules = read_json(curated / "network-rules.json")
+    if not rules:
+        return None, None, ["Chưa dựng: thiếu `curated/network-rules.json`."]
+    samples = read_json(curated / "sample-trips.json", [])
+    notes, attempts, errors = [], [], []
+    saved = read_json(repo / "data" / TIMETABLE)
+    if package:
+        try:
+            timetable, found = net.read_timetable(package, data[TRAINS], now.astimezone(SINGAPORE).date())
+            notes += found
+            attempts.append((timetable, "lịch tàu mới của LTA"))
+        except (KeyError, ValueError, TypeError, AttributeError) as error:
+            notes.append(f"Không đọc được lịch tàu của LTA ({type(error).__name__}: {error}).")
+    if saved and saved not in [t for t, _ in attempts]:
+        attempts.append((saved, "lịch tàu đã lưu lần trước"))
+    if not attempts:
+        errors.append("chưa có lịch tàu")
+    for timetable, label in attempts:
+        network, stats = net.build(data, timetable, rules)
+        problems, found = net.check(network, data, samples, previous)
+        if not problems:
+            summary = ", ".join(f"{name} {count}" for name, count in sorted(stats.items()) if count)
+            return network, timetable, notes + [f"Dùng {label}. Kiểu chuyến: {summary}. Đoạn đi bộ: {len(network['walks'])}."] + found
+        errors += [f"Với {label}: {p}" for p in problems]
+    notes += [f"**Chưa đạt.** {e}" for e in errors]
+    known = {r["BusStopCode"] for r in data[STOPS]} | {r["station_Code"] for r in data[TRAINS]}
+    if previous and {s[0] for s in previous["stops"]} <= known:
+        return previous, None, notes + ["Giữ mạng lưới của bản trước."]
+    return None, None, notes + ["Bản này không có mạng lưới."]
 
 
 def write_report(repo, text):
@@ -585,6 +646,7 @@ def update(repo, client, accept_large_change=False, now=None):
     # So với bản đã phát hành, không so với data/: lần chạy trước có thể đã dừng giữa chừng.
     old = ({name: json.loads(blob) for name, blob in read_published(repo / "site")[1].items()}
            if published["version"] else {name: [] for name in FILES})
+    old_network = old.pop(NETWORK, None)
 
     raw = {name: client.rows(path) for name, path in
            ((STOPS, "BusStops"), (SERVICES, "BusServices"), (ROUTES, "BusRoutes"), (CARPARKS, "CarParkAvailabilityv2"))}
@@ -609,28 +671,36 @@ def update(repo, client, accept_large_change=False, now=None):
     if missing:
         warnings.append(f"{CARPARKS}: LTA không báo {len(missing)} bãi, vẫn giữ vị trí cũ.")
     try:
-        notes = compare_trains(new[TRAINS], client.train_stops(), overrides)
+        package = client.train_package()
+        notes = compare_trains(new[TRAINS], package["stops.txt"], overrides)
     except FetchError as error:
-        notes = [f"Chưa so được: {error}"]
+        package, notes = None, [f"Chưa so được: {error}"]
 
     try:
         diff = difference(old, new)
     except (KeyError, TypeError):
         raise HeldBack(errors) from None
-    text = report(diff, old, new, errors, warnings, notes, f"Dữ liệu giao thông {stamp}")
+    network, timetable, network_notes = (None, None, []) if errors else make_network(repo, new, package, old_network, now)
+    text = report(diff, old, new, errors, warnings, notes, f"Dữ liệu giao thông {stamp}", network_notes)
     write_report(repo, text)
     if errors:
         raise HeldBack(errors)
 
-    changed = has_changes(diff) or not published["version"]
+    changed = has_changes(diff) or network != old_network or not published["version"]
     version = published["version"]
     if changed:
         blobs = {name: dumps(new[name]) for name in FILES}
+        if network:
+            blobs[NETWORK] = dumps_network(network)
         version = next_version(published["version"], now)
         for name in FILES[:-1]:
             write_atomic(repo / "data" / name, blobs[name])
         publish(repo, blobs, version, stamp)
         write_atomic(repo / "reports" / f"{version}.md", (text + "\n").encode())
+    if timetable:
+        write_atomic(repo / "data" / TIMETABLE, dumps_network(timetable))
+    if network_notes and not timetable:
+        warn(f"{NETWORK}: " + " ".join(network_notes))
     write_json(repo / "data" / "status.json", {
         "checkedAt": stamp, "version": version, "calls": client.calls, "missingCarParks": missing})
     return version if changed else None
@@ -639,7 +709,14 @@ def update(repo, client, accept_large_change=False, now=None):
 def verify(repo):
     manifest, blobs = read_published(repo / "site")
     data = {name: json.loads(blob) for name, blob in blobs.items()}
-    return manifest, validate(data, overrides=read_json(repo / "curated" / "train-overrides.json", []))
+    errors, warnings = validate(data, overrides=read_json(repo / "curated" / "train-overrides.json", []))
+    if NETWORK in data and not errors:
+        problems, notes = net.check(data[NETWORK], data, read_json(repo / "curated" / "sample-trips.json", []))
+        errors += [f"{NETWORK}: {p}" for p in problems]
+        warnings += [f"{NETWORK}: {n}" for n in notes]
+    elif NETWORK not in data:
+        warnings.append(f"Bản này chưa có {NETWORK}.")
+    return manifest, (errors, warnings)
 
 
 def rollback(repo, version, now=None):
@@ -674,8 +751,9 @@ def fetch_site(base):
             raise FetchError(f"Không tải được {path} ({type(error).__name__}).") from None
     grab("manifest.json")
     version = int(read_json(folder / "manifest.json")["version"])
-    for name in FILES:
-        grab(f"v/{version}/{name}.deflate")
+    for item in read_json(folder / "manifest.json")["files"]:
+        if item["name"] in FILES + (NETWORK,):
+            grab(f"v/{version}/{item['name']}.deflate")
     return folder
 
 
@@ -692,6 +770,8 @@ def install(app, source):
         return current, None
     for name in FILES:
         write_atomic(app_path(app, name), blobs[name])
+    # App chưa đọc mạng lưới, nên chưa đóng kèm và không kể trong manifest của app.
+    manifest["files"] = [item for item in manifest["files"] if item["name"] in FILES]
     write_json(app / "Resources/Traffic" / MANIFEST_NAME, manifest)
     return current, manifest
 
@@ -715,6 +795,11 @@ def seed(app, out):
         write_atomic(out / "data" / name, blobs[name])
     write_atomic(out / "curated" / TRAINS, blobs[TRAINS])
     publish(out, blobs, manifest["version"], manifest["fetchedAt"])
+
+
+def warn(message):
+    if os.environ.get("GITHUB_ACTIONS"):
+        print("::warning::" + message.replace("%", "%25").replace("\n", "%0A"))
 
 
 def fail(message, code):
