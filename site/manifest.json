@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "version": 2026123102,
-  "fetchedAt": "2026-12-31T09:39:20Z",
+  "version": 2026123103,
+  "fetchedAt": "2026-12-31T13:26:50Z",
   "source": "LTA DataMall",
   "licence": "https://data.gov.sg/open-data-licence",
   "files": [
@@ -34,6 +34,12 @@
       "rows": 221,
       "bytes": 60245,
       "sha256": "87d7d67e91adbf45bb0611d30b6400f18fe3a3c15e05159d4ef0a0941b928183"
+    },
+    {
+      "name": "Network.json",
+      "rows": 929,
+      "bytes": 923534,
+      "sha256": "378ae06b195b26c35aa2b95dfb5f793cb0215b522add36efcb098a1d8a026786"
     }
   ]
 }
