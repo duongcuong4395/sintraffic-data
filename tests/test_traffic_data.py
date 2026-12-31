@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 import random
 import sys
 import tempfile
@@ -15,6 +16,9 @@ import mock_server
 import traffic_data as td
 
 KEY = "not-a-real-key-123"
+# Workflow chạy test trước khi gom. Không bỏ biến này thì báo cáo giả lẫn vào trang Summary thật.
+os.environ.pop("GITHUB_STEP_SUMMARY", None)
+
 MONDAY = datetime(2027, 1, 4, tzinfo=timezone.utc)
 
 
@@ -159,13 +163,35 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(self.update(), 2027010401)
         self.assertIn("TOWNLINK", (self.repo / "reports" / "latest.md").read_text())
 
-    def test_missing_car_park_is_kept_for_a_while(self):
+    def test_missing_car_park_is_kept_until_removed_by_hand(self):
         self.update()
         self.tables["CarParkAvailabilityv2"].pop()
-        for _ in range(td.CARPARK_MISSES_ALLOWED - 1):
+        for _ in range(6):
             self.assertIsNone(self.update())
+        self.assertIn("LTA không báo 1 bãi", (self.repo / "reports" / "latest.md").read_text())
+        td.write_json(self.repo / "curated" / "removed-car-parks.json", ["599"])
         self.assertEqual(self.update(), 2027010402)
         self.assertEqual(self.published()[0]["files"][3]["rows"], 599)
+
+    def test_first_run_accepts_car_parks_lta_no_longer_reports(self):
+        """Đã xảy ra ở lần gom thật đầu tiên: LTA không báo 53% số bãi trong file đóng kèm."""
+        self.update()
+        (self.repo / "data" / "status.json").unlink()
+        everything = list(self.tables["CarParkAvailabilityv2"])
+        self.tables["CarParkAvailabilityv2"][:] = everything[:280]
+        self.assertIsNone(self.update())
+        self.assertIsNone(self.update())
+        self.assertEqual(self.published()[0]["files"][3]["rows"], 600)
+        # Từ lần sau, mất thêm nhiều trong số 280 bãi đang được báo thì vẫn phải giữ lại.
+        self.tables["CarParkAvailabilityv2"][:] = everything[:140]
+        self.assertIn("LTA không trả về 50%", self.held())
+
+    def test_download_link_is_found_at_any_level_and_never_shown(self):
+        for answer in ({"value": [{"Link": "https://x"}]}, {"value": {"link": "https://x"}}, {"Link": "https://x"}):
+            self.assertEqual(td._find_link(answer), "https://x")
+        answer = {"value": [{"Url": "https://x?secret"}], "note": ""}
+        self.assertIsNone(td._find_link(answer))
+        self.assertEqual(td._shape(answer), "{value: [{Url: str}], note: chuỗi rỗng}")
 
     def test_many_missing_car_parks_are_held(self):
         self.update()

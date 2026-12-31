@@ -16,6 +16,7 @@ Train station data is compiled by hand.
 | `data/` | Bản mới nhất dạng JSON, mỗi dòng một mục, để xem khác biệt bằng git. Không sửa tay |
 | `curated/TrainStation.json` | Bản gốc của ga tàu. **Sửa ga ở đây** |
 | `curated/train-overrides.json` | Những chỗ cố ý sửa tay và lý do. Mất một chỗ thì bản mới bị giữ lại |
+| `curated/removed-car-parks.json` | Mã các bãi xe đã bỏ hẳn, ví dụ `["A12"]`. LTA thôi báo số chỗ thì công cụ vẫn giữ bãi, chỉ bỏ bãi có trong file này |
 | `reports/` | Báo cáo thêm, bỏ, đổi của từng bản |
 
 ## Lệnh

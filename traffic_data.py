@@ -75,7 +75,6 @@ ENTITY = {STOPS: "BusStopCode", ROUTES: "ServiceNo", SERVICES: "ServiceNo", CARP
 BOX = {"lat": (1.15, 1.56), "lon": (103.55, 104.15)}
 MAX_DROP = 0.05
 MAX_ROUTE_SERVICE_MISMATCH = 0.02
-CARPARK_MISSES_ALLOWED = 4
 KNOWN_VALUES = {
     (ROUTES, "Operator"): {"GAS", "SBST", "SMRT", "TTS"},
     (SERVICES, "Category"): {"CITY_LINK", "EXPRESS", "FEEDER", "INDUSTRIAL", "TRUNK"},
@@ -122,6 +121,28 @@ def _checked_url(url):
     if parts.scheme == "https" or (parts.scheme == "http" and parts.hostname == "127.0.0.1"):
         return url
     raise FetchError("Chỉ nhận địa chỉ https.")
+
+
+def _find_link(value):
+    """Tài liệu LTA chỉ nói có trường `Link`, không nói nó nằm ở tầng nào của phản hồi."""
+    if isinstance(value, dict):
+        for name, item in value.items():
+            if name.lower() == "link" and isinstance(item, str) and item:
+                return item
+    for item in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
+        link = _find_link(item)
+        if link:
+            return link
+    return None
+
+
+def _shape(value):
+    """Chỉ tên trường và kiểu, không có giá trị: link tải có chữ ký tạm."""
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{name}: {_shape(item)}" for name, item in list(value.items())[:10]) + "}"
+    if isinstance(value, list):
+        return f"[{_shape(value[0])}]" if value else "[rỗng]"
+    return "chuỗi rỗng" if value == "" else type(value).__name__
 
 
 class LTA:
@@ -179,10 +200,10 @@ class LTA:
 
     def train_stops(self):
         """`stops.txt` trong gói GTFS Schedule (Train). Link tải có chữ ký tạm nên không được in ra."""
-        value = self.get("GTFSScheduleTrain").get("value")
-        link = value[0].get("Link") if isinstance(value, list) and value else None
+        answer = self.get("GTFSScheduleTrain")
+        link = _find_link(answer)
         if not link:
-            raise FetchError("GTFSScheduleTrain: không có link tải.")
+            raise FetchError(f"GTFSScheduleTrain: không có link tải. Phản hồi có dạng {_shape(answer)}.")
         try:
             with urllib.request.urlopen(_checked_url(link), timeout=60) as response:
                 data = response.read(50_000_001)
@@ -218,8 +239,9 @@ def normalised(name, rows):
     return result
 
 
-def merged_carparks(rows, previous, misses):
-    """API chỉ báo bãi đang có số chỗ, nên bãi vắng mặt được giữ thêm vài lần gom rồi mới bỏ."""
+def merged_carparks(rows, previous, removed=()):
+    """API chỉ báo bãi đang có số chỗ. Bãi vắng mặt thường vẫn còn ngoài đời, nên giữ vị trí cũ.
+    Chỉ bỏ bãi có tên trong `curated/removed-car-parks.json`. Trả về thêm danh sách bãi vắng mặt."""
     unique = {}
     for row in rows:
         unique.setdefault(key_of(CARPARKS, row), row)
@@ -229,16 +251,9 @@ def merged_carparks(rows, previous, misses):
     for row in rows:
         if isinstance(row.get("Location"), str) and not row["Location"].strip():
             row["Location"] = places.get(row["CarParkID"], row["Location"])
-    kept, new_misses = [], {}
-    for row in previous:
-        carpark = row["CarParkID"]
-        if carpark in present:
-            continue
-        count = misses.get(carpark, 0) + 1
-        if count < CARPARK_MISSES_ALLOWED:
-            new_misses[carpark] = count
-            kept.append(row)
-    return normalised(CARPARKS, rows + kept), new_misses
+    kept = [row for row in previous if row["CarParkID"] not in present and row["CarParkID"] not in removed]
+    return (normalised(CARPARKS, [row for row in rows if row["CarParkID"] not in removed] + kept),
+            sorted({row["CarParkID"] for row in kept}))
 
 
 def dumps(rows):
@@ -547,6 +562,11 @@ def read_published(site, version=None):
 
 def write_report(repo, text):
     write_atomic(repo / "reports" / "latest.md", (text + "\n").encode())
+    write_summary(text)
+
+
+def write_summary(text):
+    """Trang Summary của lần chạy trên GitHub. Chạy trên máy thì không làm gì."""
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as file:
@@ -567,20 +587,24 @@ def update(repo, client, accept_large_change=False, now=None):
            ((STOPS, "BusStops"), (SERVICES, "BusServices"), (ROUTES, "BusRoutes"), (CARPARKS, "CarParkAvailabilityv2"))}
     new = {name: normalised(name, rows) for name, rows in raw.items()}
     new[TRAINS] = normalised(TRAINS, read_json(repo / "curated" / TRAINS, []))
-    misses = status.get("missingCarParks", {})
+    known_missing = status.get("missingCarParks")
+    missing, lost = [], 0
     if new[CARPARKS] and all(isinstance(r.get("CarParkID"), str) for r in new[CARPARKS]):
-        # Kiểm tra số bãi LTA trả về trước khi bù bãi cũ, nếu không thì mất dữ liệu hàng loạt sẽ bị che đi.
-        seen = {r["CarParkID"] for r in new[CARPARKS]}
-        before = {r["CarParkID"] for r in old[CARPARKS]} - set(misses)
-        lost = len(before - seen) / len(before) if before else 0
-        new[CARPARKS], misses = merged_carparks(new[CARPARKS], old[CARPARKS], misses)
-    else:
-        lost = 0
+        # So với những bãi LTA trả về lần trước, không so với cả danh sách đã bù bãi cũ.
+        # Lần gom đầu tiên chưa có gì để so: file đóng kèm gồm nhiều bãi mà LTA đã thôi báo số chỗ.
+        if known_missing is not None:
+            seen = {r["CarParkID"] for r in new[CARPARKS]}
+            before = {r["CarParkID"] for r in old[CARPARKS]} - set(known_missing)
+            lost = len(before - seen) / len(before) if before else 0
+        removed = set(read_json(repo / "curated" / "removed-car-parks.json", []))
+        new[CARPARKS], missing = merged_carparks(new[CARPARKS], old[CARPARKS], removed)
 
     errors, warnings = validate(new, old, overrides, accept_large_change)
     if lost > MAX_DROP:
         message = f"{CARPARKS}: LTA không trả về {lost:.0%} số bãi của lần trước."
         (warnings if accept_large_change else errors).append(message)
+    if missing:
+        warnings.append(f"{CARPARKS}: LTA không báo {len(missing)} bãi, vẫn giữ vị trí cũ.")
     try:
         notes = compare_trains(new[TRAINS], client.train_stops(), overrides)
     except FetchError as error:
@@ -605,7 +629,7 @@ def update(repo, client, accept_large_change=False, now=None):
         publish(repo, blobs, version, stamp)
         write_atomic(repo / "reports" / f"{version}.md", (text + "\n").encode())
     write_json(repo / "data" / "status.json", {
-        "checkedAt": stamp, "version": version, "calls": client.calls, "missingCarParks": misses})
+        "checkedAt": stamp, "version": version, "calls": client.calls, "missingCarParks": missing})
     return version if changed else None
 
 
@@ -679,7 +703,7 @@ def seed(app, out):
     if not manifest:
         raise FetchError("App chưa có TrafficDataManifest.json.")
     data = {name: normalised(name, read_json(app_path(app, name), [])) for name in FILES}
-    data[CARPARKS], _ = merged_carparks(data[CARPARKS], [], {})
+    data[CARPARKS], _ = merged_carparks(data[CARPARKS], [])
     errors, _ = validate(data, overrides=read_json(out / "curated" / "train-overrides.json", []))
     if errors:
         raise HeldBack(errors)
@@ -688,6 +712,14 @@ def seed(app, out):
         write_atomic(out / "data" / name, blobs[name])
     write_atomic(out / "curated" / TRAINS, blobs[TRAINS])
     publish(out, blobs, manifest["version"], manifest["fetchedAt"])
+
+
+def fail(message, code):
+    print(message, file=sys.stderr)
+    if os.environ.get("GITHUB_ACTIONS"):
+        # Hiện lý do ngay trên trang của lần chạy, khỏi phải mở log.
+        print("::error::" + message.replace("%", "%25").replace("\n", "%0A"))
+    return code
 
 
 def main(arguments=None):
@@ -734,11 +766,10 @@ def main(arguments=None):
             seed(Path(options.app), Path(options.out))
             print(f"Đã tạo {options.out}.")
     except FetchError as error:
-        print(f"Lỗi: {error}", file=sys.stderr)
-        return 1
+        write_summary(f"# Không lấy được dữ liệu\n\n{error}")
+        return fail(f"Lỗi: {error}", 1)
     except HeldBack as error:
-        print("Bị giữ lại, chưa phát hành:\n" + "\n".join(f"- {p}" for p in error.problems), file=sys.stderr)
-        return 2
+        return fail("Bị giữ lại, chưa phát hành:\n" + "\n".join(f"- {p}" for p in error.problems), 2)
     return 0
 
 
