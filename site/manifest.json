@@ -1,33 +1,33 @@
 {
   "schema": 1,
-  "version": 2024101500,
-  "fetchedAt": "2024-10-15T00:00:00Z",
+  "version": 2026123101,
+  "fetchedAt": "2026-12-31T09:39:20Z",
   "source": "LTA DataMall",
   "licence": "https://data.gov.sg/open-data-licence",
   "files": [
     {
       "name": "BusStops.json",
-      "rows": 5118,
-      "bytes": 716778,
-      "sha256": "1179a253364adea9ecf3a2d78f068008db93a3da481ce87b6f2764ac4c966fb1"
+      "rows": 5212,
+      "bytes": 722283,
+      "sha256": "8d36a9774648f9d0b939c7c284357d3d7b7e2a1b9f207d177c707878d8309b82"
     },
     {
       "name": "BusRoutes.json",
-      "rows": 25266,
-      "bytes": 5875770,
-      "sha256": "49879d98ee49f2c3273878bf16b71f33df52848394447e75f339a1771c6bfd4e"
+      "rows": 26950,
+      "bytes": 6255586,
+      "sha256": "152faae0cb1387d55a6817469a63da3aa5112142d3067ee35b69fd1ce05d2f20"
     },
     {
       "name": "BusServices.json",
-      "rows": 714,
-      "bytes": 165936,
-      "sha256": "d05cb8dced6ca6fa63951bdf152138b4a0ccf2665f64d39ac90e4b996e495cfe"
+      "rows": 803,
+      "bytes": 185426,
+      "sha256": "fd878659ffba8ffe612001f0d5ad6d402d8c43ced973c887bf716713154af6c7"
     },
     {
       "name": "CarPark.json",
-      "rows": 2532,
-      "bytes": 437951,
-      "sha256": "8eea31458cb66ec3fb473fd957c36f1fddebe821bdc6ca9f206db27635f31915"
+      "rows": 2612,
+      "bytes": 451171,
+      "sha256": "0c714f22058097b2e7cc36cf57e943766e99b55002cab516b20ac181d22beafc"
     },
     {
       "name": "TrainStation.json",
