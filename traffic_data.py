@@ -763,15 +763,15 @@ def install(app, source):
     site = fetch_site(source) if "://" in source else Path(source)
     manifest, blobs = read_published(site)
     errors, _ = validate({name: json.loads(blob) for name, blob in blobs.items()})
+    if NETWORK not in blobs:
+        errors.append(f"bản {manifest['version']} không có {NETWORK}. App cần file này để tìm đường, hãy chờ bản sau.")
     if errors:
         raise HeldBack(errors)
     current = read_json(app / "Resources/Traffic" / MANIFEST_NAME, {"version": 0})["version"]
     if manifest["version"] <= current:
         return current, None
-    for name in FILES:
-        write_atomic(app_path(app, name), blobs[name])
-    # App chưa đọc mạng lưới, nên chưa đóng kèm và không kể trong manifest của app.
-    manifest["files"] = [item for item in manifest["files"] if item["name"] in FILES]
+    for name, blob in blobs.items():
+        write_atomic(app_path(app, name), blob)
     write_json(app / "Resources/Traffic" / MANIFEST_NAME, manifest)
     return current, manifest
 

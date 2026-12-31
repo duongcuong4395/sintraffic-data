@@ -324,16 +324,33 @@ class PublishTests(unittest.TestCase):
         self.assertIsNone(self.network())
         self.assertIn("chưa có lịch tàu", self.report())
 
+    def test_install_from_web_and_refuses_damaged_or_older_sets(self):
+        app = self.repo / "app"
+        td.write_json(td.app_path(app, td.STOPS), [])
+        self.update()
+        _, manifest = td.install(app, self.base + "/site")
+        self.assertEqual(manifest["version"], 2027010401)
+        for item in manifest["files"]:
+            self.assertEqual(td.sha256(td.app_path(app, item["name"]).read_bytes()), item["sha256"])
+        self.assertIsNone(td.install(app, str(self.repo / "site"))[1])
+        path = self.repo / "site" / "v" / "2027010401" / (td.STOPS + ".deflate")
+        path.write_bytes(td.packed(b"[]"))
+        with self.assertRaises(td.FetchError):
+            td.install(app, str(self.repo / "site"))
+
     def test_app_and_rollback_handle_both_kinds_of_versions(self):
         app = self.repo / "app"
         td.write_json(td.app_path(app, td.STOPS), [])
         self.failures["GTFSScheduleTrain", 0] = 404
         self.update()
+        with self.assertRaises(td.HeldBack):
+            td.install(app, self.base + "/site")
         self.failures.clear()
         self.assertEqual(self.update(), 2027010402)
         self.assertIsNotNone(self.network())
         _, manifest = td.install(app, self.base + "/site")
-        self.assertEqual([f["name"] for f in manifest["files"]], list(td.FILES))
+        self.assertEqual([f["name"] for f in manifest["files"]], [*td.FILES, td.NETWORK])
+        self.assertEqual(json.loads(td.app_path(app, td.NETWORK).read_text(encoding="utf-8")), self.network())
         td.rollback(self.repo, 2027010401, MONDAY)
         self.assertIsNone(self.network())
         td.rollback(self.repo, 2027010402, MONDAY)

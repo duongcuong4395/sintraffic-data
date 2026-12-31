@@ -239,20 +239,6 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in (self.repo / "site" / "v").iterdir()),
                          [str(2027010401 + i) for i in range(2, td.KEPT_VERSIONS + 2)])
 
-    def test_install_from_web_and_refuses_damaged_or_older_sets(self):
-        app = self.repo / "app"
-        td.write_json(td.app_path(app, td.STOPS), [])
-        self.update()
-        _, manifest = td.install(app, self.base + "/site")
-        self.assertEqual(manifest["version"], 2027010401)
-        for item in manifest["files"]:
-            self.assertEqual(td.sha256(td.app_path(app, item["name"]).read_bytes()), item["sha256"])
-        self.assertIsNone(td.install(app, str(self.repo / "site"))[1])
-        path = self.repo / "site" / "v" / "2027010401" / (td.STOPS + ".deflate")
-        path.write_bytes(td.packed(b"[]"))
-        with self.assertRaises(td.FetchError):
-            td.install(app, str(self.repo / "site"))
-
     def test_command_line_reports_a_missing_key_and_a_blocked_network(self):
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors):
